@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar — tokenless protocols ranked by implied value</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="#/">◎ Token Radar</a>
+    <p class="tagline">Protocols that have not launched a token yet — ranked by estimated implied value.</p>
+  </div>
+</header>
+<main class="wrap" id="app">
+  <noscript><p class="card">This dashboard needs JavaScript. All data is embedded in data.js — no network requests are made.</p></noscript>
+</main>
+<footer class="wrap footer">
+  <p>Data: DefiLlama public API (<span id="snapshot-date"></span>). TVL, category, chains and links come from DefiLlama.
+  Implied values are <strong>estimates</strong> — TVL × the median market-cap/TVL multiple of listed peers in the same
+  category (capped at 5×) — not facts, and no token launch is guaranteed for any protocol listed.
+  See <a href="../README.md">README.md</a> and <a href="../dossier.json">dossier.json</a> for the full methodology.</p>
+</footer>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+{"description":"Token Radar — rank DefiLlama protocols that have not launched a token yet by estimated implied value. Entry code for the make.fun token-radar-01 bounty; submission is a separate step.","engines":{"node":">=22"},"license":"MIT","name":"token-radar-01","private":true,"scripts":{"build":"node main.ts","start":"node main.ts"},"type":"module","version":"0.1.0"}
