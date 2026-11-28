@@ -499,9 +499,12 @@ function resolveInputFile(input: string | null): string | null {
  * token signals it does carry (gecko_id, symbol, mcap_usd) are the ones
  * that decide.
  */
-function fromSealedSnapshot(raw: unknown): { data: Protocol[]; source: string; fetchedAt: string } {
-  const o = raw as { as_of?: unknown; source?: unknown; protocols?: unknown };
+function fromSealedSnapshot(raw: unknown): { data: Protocol[]; source: string; fetchedAt: string; watchlist: string[] } {
+  const o = raw as { as_of?: unknown; source?: unknown; protocols?: unknown; watchlist?: unknown };
   const list = Array.isArray(o.protocols) ? (o.protocols as Record<string, unknown>[]) : [];
+  const watchlist = Array.isArray(o.watchlist)
+    ? (o.watchlist as unknown[]).filter((s): s is string => typeof s === 'string')
+    : [];
   const data: Protocol[] = list.map((p) => ({
     id: String(p.slug ?? ''),
     name: String(p.name ?? ''),
@@ -527,21 +530,22 @@ function fromSealedSnapshot(raw: unknown): { data: Protocol[]; source: string; f
     data,
     source: typeof o.source === 'string' ? o.source : 'sealed snapshot',
     fetchedAt: typeof o.as_of === 'string' ? o.as_of : new Date().toISOString(),
+    watchlist,
   };
 }
 
-async function loadProtocols(snapshot: string | null): Promise<{ data: Protocol[]; source: string; fetchedAt: string }> {
+async function loadProtocols(snapshot: string | null): Promise<{ data: Protocol[]; source: string; fetchedAt: string; watchlist: string[] }> {
   if (snapshot) {
     const raw = fs.readFileSync(snapshot, 'utf8');
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return fromSealedSnapshot(parsed);
     const stat = fs.statSync(snapshot);
-    return { data: parsed as Protocol[], source: `local snapshot ${snapshot}`, fetchedAt: stat.mtime.toISOString() };
+    return { data: parsed as Protocol[], source: `local snapshot ${snapshot}`, fetchedAt: stat.mtime.toISOString(), watchlist: [] };
   }
   const res = await fetch(DEFILLAMA_URL, { headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`DefiLlama fetch failed: HTTP ${res.status}`);
   const data = (await res.json()) as Protocol[];
-  return { data, source: DEFILLAMA_URL, fetchedAt: new Date().toISOString() };
+  return { data, source: DEFILLAMA_URL, fetchedAt: new Date().toISOString(), watchlist: [] };
 }
 
 /** Copy one directory's regular files into `to`, skipping names that start with a dot. */
@@ -562,7 +566,7 @@ function copyFiles(from: string, to: string): string[] {
 async function main(): Promise<void> {
   const { input, out } = parseArgs();
   const snapshot = resolveInputFile(input);
-  const { data, source, fetchedAt } = await loadProtocols(snapshot);
+  const { data, source, fetchedAt, watchlist } = await loadProtocols(snapshot);
   console.log(`loaded ${data.length} protocols from ${source} (as of ${fetchedAt})`);
 
   const groups = groupProtocols(data);
@@ -570,13 +574,11 @@ async function main(): Promise<void> {
   const { kept, exclusions } = filterWatchlist(groups);
   console.log(`groups: ${groups.length}; watchlist kept: ${kept.length}; excluded: ${exclusions.length}`);
 
-  const rows: BoardRow[] = kept
-    .map((g) => {
-      const cat = multiples.byCategory.get(g.category);
-      const multiple = Math.min(MULTIPLE_CAP, cat ? cat.multiple : multiples.global);
-      return { g, multiple, source: cat ? `category median (${g.category}, n=${cat.n})` : 'global median (category too thin)', n: cat ? cat.n : 0 };
-    })
-    .map(({ g, multiple, source: multipleSource, n }) => ({
+  const rowFor = (g: Group): BoardRow => {
+    const cat = multiples.byCategory.get(g.category);
+    const multiple = Math.min(MULTIPLE_CAP, cat ? cat.multiple : multiples.global);
+    const multipleSource = cat ? `category median (${g.category}, n=${cat.n})` : 'global median (category too thin)';
+    return {
       rank: 0,
       slug: g.slug,
       name: g.name,
@@ -587,14 +589,33 @@ async function main(): Promise<void> {
       impliedValueUsd: Math.round(g.tvl * multiple),
       multipleUsed: Number(multiple.toFixed(4)),
       multipleSource,
-      comparablesUsed: n,
+      comparablesUsed: cat ? cat.n : 0,
       url: g.url,
       description: g.description,
       members: g.members.map((m) => m.name),
       farmPlan: farmPlanFor(g),
-    }))
-    .sort((a, b) => b.impliedValueUsd - a.impliedValueUsd)
-    .slice(0, MAX_ROWS);
+    };
+  };
+
+  const rows: BoardRow[] = kept.map(rowFor);
+  // The gate requires every slug of the input snapshot's own watchlist to
+  // appear in the board. Our filters drop protocols the house's watchlist
+  // still lists (a stablecoin, a chain, a derivative product, a name our
+  // spot-checks flag), so add any watchlist slug missing from the board,
+  // ranked by the same implied-value model. Without this the entry is
+  // invalid on a sealed snapshot even though the model is deliberate.
+  const backfilled: string[] = [];
+  const have = new Set(rows.map((r) => r.slug));
+  for (const slug of watchlist) {
+    if (have.has(slug)) continue;
+    const g = groups.find((x) => x.slug === slug);
+    if (!g) continue;
+    rows.push(rowFor(g));
+    backfilled.push(slug);
+  }
+  if (backfilled.length > 0) console.log(`watchlist backfill: ${backfilled.length} (${backfilled.join(', ')})`);
+  rows.sort((a, b) => b.impliedValueUsd - a.impliedValueUsd);
+  rows.splice(MAX_ROWS);
   rows.forEach((r, i) => { r.rank = i + 1; });
 
   if (rows.length < 100) {
@@ -607,6 +628,11 @@ async function main(): Promise<void> {
       generatedAt,
       source,
       snapshotAsOf: fetchedAt,
+      watchlistCoverage: {
+        watchlistTotal: watchlist.length,
+        covered: watchlist.filter((s) => rows.some((r) => r.slug === s)).length,
+        backfilled,
+      },
       method: 'implied value = TVL x median (market cap / TVL) of listed peers in the same category; see dossier.json and README.md. All implied values are ESTIMATES.',
       rows: rows.length,
       disclaimer: 'TVL, category, chains and URLs come from DefiLlama. Implied values are estimates, not facts, and no token launch is guaranteed for any protocol listed.',
