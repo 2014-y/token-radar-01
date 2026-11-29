@@ -16,31 +16,31 @@ see [Before you submit](#before-you-submit).
 
 | | |
 |---|---|
-| Protocols in the DefiLlama snapshot | 9,130 |
-| Protocol groups (sub-products merged) | 7,386 |
-| Groups with a token already | 3,838 |
-| Tokenless groups | 3,548 |
-| **Watchlist rows** | **592** |
-| Combined TVL of the watchlist | **$15.46B** |
-| Combined implied value (estimate) | **$21.57B** |
+| Protocols in the DefiLlama snapshot | 9,134 |
+| Protocol groups (sub-products merged) | 7,388 |
+| Groups with a token already | 3,839 |
+| Tokenless groups | 3,549 |
+| **Watchlist rows** | **589** |
+| Combined TVL of the watchlist | **$15.49B** |
+| Combined implied value (estimate) | **$25.07B** |
 
-Data: DefiLlama public API, `https://api.llama.fi/protocols`, snapshot fetched **2026-11-28 16:28 UTC**,
-analysis generated 2026-11-28 16:36 UTC. Re-run `node main.ts` to refresh.
+Data: DefiLlama public API, `https://api.llama.fi/protocols`, snapshot fetched **2026-11-29 05:14 UTC**,
+analysis generated 2026-11-29 05:14 UTC. Re-run `node main.ts` to refresh.
 
 ### Top 10 by implied value (estimate)
 
 | # | Protocol | Category | TVL | Implied value * | Multiple |
 |---|---|---|---|---|---|
-| 1 | Sentora | Risk Curators | $2.79B | $4.02B | 1.44× |
-| 2 | Gauntlet | Risk Curators | $1.57B | $2.26B | 1.44× |
-| 3 | Veda | Onchain Capital Allocator | $1.45B | $1.97B | 1.36× |
-| 4 | Polymarket | Prediction Market | $322.8M | $1.61B | 5.00× (capped) |
-| 5 | Upshift | Onchain Capital Allocator | $516.5M | $700.4M | 1.36× |
-| 6 | Nonce Capital | Risk Curators | $468.6M | $674.9M | 1.44× |
-| 7 | Rocketswap Anubis | Dexs | $410.3M | $420.9M | 1.03× |
-| 8 | RockawayX | Risk Curators | $264.9M | $381.5M | 1.44× |
-| 9 | OnRe | RWA | $292.4M | $347.3M | 1.19× |
-| 10 | Symbiotic | Collateral Markets | $213.4M | $307.4M | 1.44× |
+| 1 | Sentora | Risk Curators | $2.79B | $4.72B | 1.69× |
+| 2 | Gauntlet | Risk Curators | $1.57B | $2.68B | 1.71× |
+| 3 | Veda | Onchain Capital Allocator | $1.45B | $2.42B | 1.67× |
+| 4 | Polymarket | Prediction Market | $312.6M | $1.56B | 5.00× (capped) |
+| 5 | Upshift | Onchain Capital Allocator | $516.4M | $928.2M | 1.80× |
+| 6 | Nonce Capital | Risk Curators | $468.5M | $693.1M | 1.48× |
+| 7 | Rocketswap Anubis | Dexs | $406.5M | $447.0M | 1.10× |
+| 8 | Mellow Protocol | Onchain Capital Allocator | $218.5M | $431.4M | 1.97× |
+| 9 | RockawayX | Risk Curators | $264.2M | $409.8M | 1.55× |
+| 10 | OnRe | RWA | $292.6M | $408.3M | 1.40× |
 
 \* Implied value is an **estimate**, not a price target. See [Method](#method).
 
@@ -80,12 +80,12 @@ Merging by parent first also fixes entries whose own row misses the token
 
 | Rule | What it removes | Count |
 |---|---|---|
-| R1 | Already has a token (five signals) | 3,838 |
+| R1 | Already has a token (five signals) | 3,839 |
 | R1b | Curated spot-checks: Zircuit (ZRC), Stargate (STG), dTAO (TAO derivative); stablecoins by name (USDD, DAI, …) — a stablecoin *is* a token | 5 |
 | R1c | Structurally unable to launch a token (Lightning Network) | 1 |
 | R2 | Not a DeFi protocol: CEX, Chain, Stablecoin Issuer, Wallets, Developer Tools, Services, Interface | 325 |
 | R3 | Rugged or actually dead | 262 |
-| R4 | Group TVL below $100k | 2,177 |
+| R4 | Group TVL below $100k | 2,181 |
 | R5a | Derivative by category: canonical bridges, liquid staking/restaking, restaked BTC, staking pools, stablecoin wrappers | 136 |
 | R5b | Derivative products are ≥25% of the group's TVL | 6 |
 | R5c | Wrapped-asset name (WBTC, wTAO, sBTC, FBTC, bgBTC, xBTC, USDT0) | 8 |
@@ -100,30 +100,40 @@ own — the flag means the adapter was superseded, not that the protocol is dead
 ### 4. Implied value — the estimate
 
 ```
-implied value = TVL × peer multiple
+implied value = TVL × peer multiple × growth factor × age factor
 peer multiple = median (circulating market cap / TVL) of LISTED protocols
                 in the same category
+growth factor = 1 + 0.5 × clamp(7-day TVL change, −50%, +100%)
+age factor    = 1 + 0.5 × min(days listed with no token, 1460) / 1460
 ```
 
 - Market cap is DefiLlama's `mcap` (circulating), so this is a **conservative proxy**
   for FDV/TVL.
 - A category median needs **≥5 listed comparables**, otherwise the global median
-  (1.44× in this build) is used.
-- Every multiple is **capped at 5×**: beyond that, TVL stops being a meaningful
+  (1.43× in this build) is used.
+- **Growth factor** (0.75–1.50): a protocol growing fast is worth more than one
+  shrinking, but one week is noisy, so only half the move reaches the multiple.
+  `change_7d` is DefiLlama's percent figure; missing data is neutral (1.00).
+- **Age factor** (1.00–1.50): a protocol that has run for years with no token has
+  a proven user base and pent-up token demand. Days are counted from `listedAt`
+  to the snapshot date, capped at 4 years (1460 days); missing data is neutral.
+- Every multiple is **capped at 5×** in total: beyond that, TVL stops being a meaningful
   denominator — prediction markets, privacy and uncollateralised lending hold
   little TVL by design, so their listed peers show 10–40× multiples that do not
-  scale to a large protocol. Polymarket's raw category median was 7.01×; it is
+  scale to a large protocol. Polymarket's category median exceeds the cap; it is
   reported at the 5× cap.
-- Each row records the multiple used, its source, and how many comparables backed it.
-  The full per-category table is in `dossier.json` under `multiples`.
+- Each row records the multiple used, its source, and how many comparables backed it,
+  plus the growth and age factors and the figures behind them. The full per-category
+  table is in `dossier.json` under `multiples`.
 
 ### 5. Farm plans
 
-Per-category generic steps, filled with each protocol's real chains and official site
-from DefiLlama. They are guidance for positioning for a *potential* airdrop. They do
-not claim a points program exists, and **no token launch is guaranteed** for any
-protocol listed. Every plan also says: only use the official site, never pay for
-"airdrop access", one wallet, no Sybil behaviour.
+Ten steps per protocol, with specific amounts, gas costs and time, and
+category-specific core steps, filled with each protocol's real chains and
+official site from DefiLlama. They are guidance for positioning for a
+*potential* airdrop. They do not claim a points program exists, and **no token
+launch is guaranteed** for any protocol listed. Every plan also says: only use
+the official site, never pay for "airdrop access", one wallet, no Sybil behaviour.
 
 ### Data limits — read before trusting the ranking
 
