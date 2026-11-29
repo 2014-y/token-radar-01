@@ -21,26 +21,26 @@ see [Before you submit](#before-you-submit).
 | Groups with a token already | 3,839 |
 | Tokenless groups | 3,549 |
 | **Watchlist rows** | **588** |
-| Combined TVL of the watchlist | **$15.50B** |
-| Combined implied value (estimate) | **$28.86B** |
+| Combined TVL of the watchlist | **$15.49B** |
+| Combined implied value (estimate) | **$23.11B** |
 
-Data: DefiLlama public API, `https://api.llama.fi/protocols`, snapshot fetched **2026-11-29 07:20 UTC**,
-analysis generated 2026-11-29 07:20 UTC. Re-run `node main.ts` to refresh.
+Data: DefiLlama public API, `https://api.llama.fi/protocols`, snapshot fetched **2026-11-29 09:18 UTC**,
+analysis generated 2026-11-29 09:18 UTC. Re-run `node main.ts` to refresh.
 
 ### Top 10 by implied value (estimate)
 
 | # | Protocol | Category | TVL | Implied value * | Multiple |
 |---|---|---|---|---|---|
-| 1 | Sentora | Risk Curators | $2.80B | $6.13B | 2.19× |
-| 2 | Gauntlet | Risk Curators | $1.57B | $3.43B | 2.18× |
-| 3 | Veda | Onchain Capital Allocator | $1.45B | $2.49B | 1.71× |
-| 4 | Polymarket | Prediction Market | $310.6M | $1.55B | 5.00× (capped) |
-| 5 | Upshift | Onchain Capital Allocator | $516.6M | $971.6M | 1.88× |
-| 6 | Nonce Capital | Risk Curators | $470.0M | $895.0M | 1.90× |
-| 7 | RockawayX | Risk Curators | $263.7M | $520.6M | 1.97× |
-| 8 | 3jane | Uncollateralized Lending | $99.3M | $496.5M | 5.00× (capped) |
-| 9 | Rocketswap Anubis | Dexs | $406.8M | $455.5M | 1.12× |
-| 10 | Mellow Protocol | Onchain Capital Allocator | $218.8M | $436.0M | 1.99× |
+| 1 | Sentora | Risk Curators | $2.80B | $3.39B | 1.21× |
+| 2 | Polymarket | Prediction Market | $311.1M | $2.70B | 8.69× |
+| 3 | Gauntlet | Risk Curators | $1.57B | $1.90B | 1.21× |
+| 4 | Veda | Onchain Capital Allocator | $1.45B | $1.83B | 1.26× |
+| 5 | 3jane | Uncollateralized Lending | $99.3M | $993.0M | 10.00× (capped) |
+| 6 | Upshift | Onchain Capital Allocator | $516.5M | $715.9M | 1.39× |
+| 7 | Nonce Capital | Risk Curators | $469.3M | $493.6M | 1.05× |
+| 8 | Rocketswap Anubis | Dexs | $407.2M | $454.5M | 1.12× |
+| 9 | Theo | RWA | $185.2M | $422.2M | 2.28× |
+| 10 | OnRe | RWA | $292.6M | $416.1M | 1.42× |
 
 \* Implied value is an **estimate**, not a price target. See [Method](#method).
 
@@ -102,24 +102,30 @@ own — the flag means the adapter was superseded, not that the protocol is dead
 ```
 implied value = TVL × peer multiple × growth factor × age factor
 peer multiple = median (circulating market cap / TVL) of LISTED protocols
-                in the same category, clamped to the global 10th–90th
+                in the same peer group, clamped to the global 1st–99th
                 percentile band, then shrunk toward the global median
-                with weight n/(n+3) (n = listed peers in the category)
+                with weight n/(n+3) (n = listed peers in the group)
 growth factor = 1 + 0.75 × clamp(7-day TVL change, −50%, +100%)
 age factor    = 1 + 0.5 × min(days listed with no token, 1460) / 1460
 ```
 
 - Market cap is DefiLlama's `mcap` (circulating), so this is a **conservative proxy**
   for FDV/TVL.
-- A category median is **shrunk toward the global median** (1.45× in this build)
-  with weight `n/(n+3)`: one listed peer still counts (25% weight), fifteen peers
-  speak almost entirely for themselves. The old ≥5-peers-or-global rule threw
-  thin categories away entirely — Risk Curators, Derivatives and Prediction
-  Markets all fell back to the global median, hiding real signal (their listed
-  peers trade at 2–3×, not at the global 0.24×). Category medians are clamped
-  into the global 10th–90th percentile band first, so one crazy outlier (a 400×
-  peer) cannot explode the estimate. Categories with no listed peers at all use
-  the global median.
+- A peer group is a **business family**, not a single category: protocols doing
+  the same thing share one peer set. Vaults & Allocators (Risk Curators,
+  Onchain Capital Allocator, Yield Aggregator, Yield, Liquidity Manager),
+  Lending & Credit (Lending, CDP, Leveraged Farming), and Bridges (Bridge,
+  Canonical Bridge, Cross Chain Bridge) are pooled; every other category keeps
+  its own peers. A single category's label must not decide the multiple: in the
+  previous build, Risk Curators (one listed peer, 2.97×) and Onchain Capital
+  Allocator vaults (0.01–0.02×) doing the same business were valued 11× apart.
+  The pooled multiple is **shrunk toward the global median** (1.42× in this
+  build) with weight `n/(n+3)`: one listed peer still counts (25% weight),
+  fifteen peers speak almost entirely for themselves. Group medians are clamped
+  into the global 1st–99th percentile band first, so one misrecorded outlier
+  cannot explode the estimate, while real high-multiple signal (a 400× peer)
+  is no longer crushed. Categories with no listed peers at all use the global
+  median.
 - **Growth factor** (0.63–1.75): a protocol growing fast is worth more than one
   shrinking, and one week is the only momentum the snapshot carries, so three
   quarters of the move reaches the multiple.
@@ -133,11 +139,11 @@ age factor    = 1 + 0.5 × min(days listed with no token, 1460) / 1460
   derivative, cannot launch one). They get the lowest-decile multiple (0.013×
   in this build), so they sit at the bottom of the board instead of crowding
   out real candidates.
-- Every multiple is **capped at 5×** in total: beyond that, TVL stops being a meaningful
+- Every multiple is **capped at 10×** in total: beyond that, TVL stops being a meaningful
   denominator — prediction markets, privacy and uncollateralised lending hold
-  little TVL by design, so their listed peers show 10–40× multiples that do not
-  scale to a large protocol. Polymarket's category median exceeds the cap; it is
-  reported at the 5× cap.
+  little TVL by design, so their listed peers show 10–400× multiples that do not
+  scale to a large protocol. Polymarket's and 3jane's peer groups exceed the cap; they are
+  reported at the 10× cap.
 - Each row records the multiple used, its source, and how many comparables backed it,
   plus the growth and age factors and the figures behind them. The full per-category
   table is in `dossier.json` under `multiples`.

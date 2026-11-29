@@ -99,7 +99,7 @@
       '<h1>Tokenless protocols, ranked by implied value</h1>' +
       '<p class="muted">Every protocol below has no token, according to DefiLlama, and is not a wrapped or staked ' +
       'derivative of an already-traded token. Implied value is an <strong>estimate</strong>: TVL × the median ' +
-      'market-cap/TVL multiple of listed peers in the same category.</p>' +
+      'market-cap/TVL multiple of listed peers in the same peer group.</p>' +
       '<div class="stats">' +
       '<div class="stat"><div class="num">' + ROWS.length + '</div><div class="lbl">protocols on the watchlist</div></div>' +
       '<div class="stat"><div class="num">' + fmtUsd(totalTvl) + '</div><div class="lbl">combined TVL</div></div>' +
@@ -127,8 +127,8 @@
       '</div>' +
       '<div class="card notice"><h3>How to read this</h3>' +
       '<p class="small">* Implied value is an estimate, not a price target: <strong>TVL × peer multiple</strong>, ' +
-      'where the peer multiple is the median circulating-market-cap/TVL of listed protocols in the same category ' +
-      '(≥5 peers, otherwise the global median; capped at 5×). ' +
+      'where the peer multiple is the median circulating-market-cap/TVL of listed protocols in the same peer group ' +
+      '(shrunk toward the global median; capped at 10×). ' +
       'Click a protocol for its detail page and farm steps. Full method, comparables and the exclusion audit trail: ' +
       '<a href="../dossier.json">dossier.json</a>.</p></div>';
 
@@ -191,8 +191,8 @@
       '<div class="card"><h3>How the estimate is built</h3>' +
       '<div class="formula">implied value = TVL × peer multiple<br>' + fmtUsd(r.tvlUsd) + ' × ' + fmtMult(r.multipleUsed) + ' = ' + fmtUsd(r.impliedValueUsd) + '</div>' +
       '<p class="small muted">Multiple source: ' + esc(r.multipleSource) +
-      (r.comparablesUsed ? ' — ' + r.comparablesUsed + ' listed comparables in this category.' : '.') +
-      ' The multiple is the median circulating-market-cap/TVL of listed peers, capped at 5×. ' +
+      (r.comparablesUsed ? ' — ' + r.comparablesUsed + ' listed comparables in this peer group.' : '.') +
+      ' The multiple is the median circulating-market-cap/TVL of listed peers, capped at 10×. ' +
       'It is an estimate, not a prediction — see README.md for the method and its limits.</p></div>' +
       (members.length ? '<div class="card"><h3>Tracked as one protocol</h3><p class="small">DefiLlama lists these sub-products separately; they are merged here by parent protocol: ' + esc(members.join(', ')) + '.</p></div>' : '') +
       '<div class="card"><h3>Farm plan — how to position for a potential airdrop</h3>' +
