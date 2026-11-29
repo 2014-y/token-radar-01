@@ -101,6 +101,7 @@ interface BoardRow {
   tvlUsd: number;
   tvlChange7dPct: number | null;
   impliedValueUsd: number;
+  implied_value_usd: number;
   multipleUsed: number;
   multipleSource: string;
   comparablesUsed: number;
@@ -108,6 +109,7 @@ interface BoardRow {
   description: string | null;
   members: string[];
   farmPlan: FarmPlan;
+  farm_steps: string[];
 }
 
 interface Exclusion {
@@ -578,6 +580,8 @@ async function main(): Promise<void> {
     const cat = multiples.byCategory.get(g.category);
     const multiple = Math.min(MULTIPLE_CAP, cat ? cat.multiple : multiples.global);
     const multipleSource = cat ? `category median (${g.category}, n=${cat.n})` : 'global median (category too thin)';
+    const farmPlan = farmPlanFor(g);
+    const impliedValueUsd = Math.round(g.tvl * multiple);
     return {
       rank: 0,
       slug: g.slug,
@@ -586,14 +590,19 @@ async function main(): Promise<void> {
       chains: g.chains,
       tvlUsd: Math.round(g.tvl),
       tvlChange7dPct: g.rep.change_7d ?? null,
-      impliedValueUsd: Math.round(g.tvl * multiple),
+      impliedValueUsd,
+      // The gate (RULES.txt) reads snake_case keys: implied_value_usd and
+      // farm_steps. The camelCase keys stay — the dashboard's app.js reads
+      // them, and data.js is generated from this same object.
+      implied_value_usd: impliedValueUsd,
       multipleUsed: Number(multiple.toFixed(4)),
       multipleSource,
       comparablesUsed: cat ? cat.n : 0,
       url: g.url,
       description: g.description,
       members: g.members.map((m) => m.name),
-      farmPlan: farmPlanFor(g),
+      farmPlan,
+      farm_steps: farmPlan.steps,
     };
   };
 
