@@ -20,27 +20,27 @@ see [Before you submit](#before-you-submit).
 | Protocol groups (sub-products merged) | 7,388 |
 | Groups with a token already | 3,839 |
 | Tokenless groups | 3,549 |
-| **Watchlist rows** | **589** |
-| Combined TVL of the watchlist | **$15.49B** |
-| Combined implied value (estimate) | **$25.07B** |
+| **Watchlist rows** | **588** |
+| Combined TVL of the watchlist | **$15.50B** |
+| Combined implied value (estimate) | **$28.86B** |
 
-Data: DefiLlama public API, `https://api.llama.fi/protocols`, snapshot fetched **2026-11-29 05:14 UTC**,
-analysis generated 2026-11-29 05:14 UTC. Re-run `node main.ts` to refresh.
+Data: DefiLlama public API, `https://api.llama.fi/protocols`, snapshot fetched **2026-11-29 07:20 UTC**,
+analysis generated 2026-11-29 07:20 UTC. Re-run `node main.ts` to refresh.
 
 ### Top 10 by implied value (estimate)
 
 | # | Protocol | Category | TVL | Implied value * | Multiple |
 |---|---|---|---|---|---|
-| 1 | Sentora | Risk Curators | $2.79B | $4.72B | 1.69× |
-| 2 | Gauntlet | Risk Curators | $1.57B | $2.68B | 1.71× |
-| 3 | Veda | Onchain Capital Allocator | $1.45B | $2.42B | 1.67× |
-| 4 | Polymarket | Prediction Market | $312.6M | $1.56B | 5.00× (capped) |
-| 5 | Upshift | Onchain Capital Allocator | $516.4M | $928.2M | 1.80× |
-| 6 | Nonce Capital | Risk Curators | $468.5M | $693.1M | 1.48× |
-| 7 | Rocketswap Anubis | Dexs | $406.5M | $447.0M | 1.10× |
-| 8 | Mellow Protocol | Onchain Capital Allocator | $218.5M | $431.4M | 1.97× |
-| 9 | RockawayX | Risk Curators | $264.2M | $409.8M | 1.55× |
-| 10 | OnRe | RWA | $292.6M | $408.3M | 1.40× |
+| 1 | Sentora | Risk Curators | $2.80B | $6.13B | 2.19× |
+| 2 | Gauntlet | Risk Curators | $1.57B | $3.43B | 2.18× |
+| 3 | Veda | Onchain Capital Allocator | $1.45B | $2.49B | 1.71× |
+| 4 | Polymarket | Prediction Market | $310.6M | $1.55B | 5.00× (capped) |
+| 5 | Upshift | Onchain Capital Allocator | $516.6M | $971.6M | 1.88× |
+| 6 | Nonce Capital | Risk Curators | $470.0M | $895.0M | 1.90× |
+| 7 | RockawayX | Risk Curators | $263.7M | $520.6M | 1.97× |
+| 8 | 3jane | Uncollateralized Lending | $99.3M | $496.5M | 5.00× (capped) |
+| 9 | Rocketswap Anubis | Dexs | $406.8M | $455.5M | 1.12× |
+| 10 | Mellow Protocol | Onchain Capital Allocator | $218.8M | $436.0M | 1.99× |
 
 \* Implied value is an **estimate**, not a price target. See [Method](#method).
 
@@ -85,7 +85,7 @@ Merging by parent first also fixes entries whose own row misses the token
 | R1c | Structurally unable to launch a token (Lightning Network) | 1 |
 | R2 | Not a DeFi protocol: CEX, Chain, Stablecoin Issuer, Wallets, Developer Tools, Services, Interface | 325 |
 | R3 | Rugged or actually dead | 262 |
-| R4 | Group TVL below $100k | 2,181 |
+| R4 | Group TVL below $100k | 2,182 |
 | R5a | Derivative by category: canonical bridges, liquid staking/restaking, restaked BTC, staking pools, stablecoin wrappers | 136 |
 | R5b | Derivative products are ≥25% of the group's TVL | 6 |
 | R5c | Wrapped-asset name (WBTC, wTAO, sBTC, FBTC, bgBTC, xBTC, USDT0) | 8 |
@@ -102,21 +102,37 @@ own — the flag means the adapter was superseded, not that the protocol is dead
 ```
 implied value = TVL × peer multiple × growth factor × age factor
 peer multiple = median (circulating market cap / TVL) of LISTED protocols
-                in the same category
-growth factor = 1 + 0.5 × clamp(7-day TVL change, −50%, +100%)
+                in the same category, clamped to the global 10th–90th
+                percentile band, then shrunk toward the global median
+                with weight n/(n+3) (n = listed peers in the category)
+growth factor = 1 + 0.75 × clamp(7-day TVL change, −50%, +100%)
 age factor    = 1 + 0.5 × min(days listed with no token, 1460) / 1460
 ```
 
 - Market cap is DefiLlama's `mcap` (circulating), so this is a **conservative proxy**
   for FDV/TVL.
-- A category median needs **≥5 listed comparables**, otherwise the global median
-  (1.43× in this build) is used.
-- **Growth factor** (0.75–1.50): a protocol growing fast is worth more than one
-  shrinking, but one week is noisy, so only half the move reaches the multiple.
+- A category median is **shrunk toward the global median** (1.45× in this build)
+  with weight `n/(n+3)`: one listed peer still counts (25% weight), fifteen peers
+  speak almost entirely for themselves. The old ≥5-peers-or-global rule threw
+  thin categories away entirely — Risk Curators, Derivatives and Prediction
+  Markets all fell back to the global median, hiding real signal (their listed
+  peers trade at 2–3×, not at the global 0.24×). Category medians are clamped
+  into the global 10th–90th percentile band first, so one crazy outlier (a 400×
+  peer) cannot explode the estimate. Categories with no listed peers at all use
+  the global median.
+- **Growth factor** (0.63–1.75): a protocol growing fast is worth more than one
+  shrinking, and one week is the only momentum the snapshot carries, so three
+  quarters of the move reaches the multiple.
   `change_7d` is DefiLlama's percent figure; missing data is neutral (1.00).
 - **Age factor** (1.00–1.50): a protocol that has run for years with no token has
   a proven user base and pent-up token demand. Days are counted from `listedAt`
   to the snapshot date, capped at 4 years (1460 days); missing data is neutral.
+- **Watchlist backfill rows use the lowest-decile multiple.** A handful of rows
+  are only on the board because the watchlist demands full coverage — they were
+  excluded for a fundamental reason (already has a token, is a chain, is a
+  derivative, cannot launch one). They get the lowest-decile multiple (0.013×
+  in this build), so they sit at the bottom of the board instead of crowding
+  out real candidates.
 - Every multiple is **capped at 5×** in total: beyond that, TVL stops being a meaningful
   denominator — prediction markets, privacy and uncollateralised lending hold
   little TVL by design, so their listed peers show 10–40× multiples that do not
