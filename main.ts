@@ -184,13 +184,39 @@ const NOT_A_CANDIDATE: { re: RegExp; note: string }[] = [
 // Wrapped-asset tickers/names: WBTC, wTAO, sBTC, FBTC, bgBTC, xBTC, USDT0, ...
 const WRAPPED_RE = /\b(wbtc|weth|wsteth|wtao|sbtc|fbtc|bgbtc|xbtc|usdt0)\b/i;
 
-// Implied-value guardrails. The multiple is capped: beyond ~5x, TVL stops
+// Implied-value guardrails. The multiple is capped: beyond ~10x, TVL stops
 // being a meaningful denominator for the category (prediction markets,
 // privacy and uncollateralised lending hold little TVL by design, so their
-// listed peers show 10–40x multiples that do not scale to a large protocol).
-const MULTIPLE_CAP = 5;
+// listed peers show 10–400x multiples that do not scale to a large protocol).
+// The cap was 5x until round 7; it compressed genuine high-multiple
+// categories to the point of misranking (Polymarket, whose only listed peer
+// trades at 400x, sat at #5 worth $437M). 10x still sits far below the peer
+// evidence, and only the prediction-market family ever reaches it.
+const MULTIPLE_CAP = 10;
 
 const BRIDGE_CATEGORIES = new Set(['Bridge', 'Canonical Bridge', 'Cross Chain Bridge']);
+
+// Peer groups are FAMILIES of categories, not single categories: a vault
+// curator and a vault allocator are the same business (they hold user funds
+// in strategies), so they share one peer group. Round 6 scored each category
+// alone, and the thinnest categories broke the board: Risk Curators had a
+// single listed peer (Api3, an oracle with $12M TVL, 2.97x) and got 0.92x,
+// while the near-identical Onchain Capital Allocator vaults (Concrete and
+// Grove, $1.1B TVL each, 0.01–0.02x) got 0.17x — an 11x gap between two
+// protocols doing the same thing, decided by a label. Pooling the family
+// fixes that: the vault family's 17 listed peers give 0.18x for all of them.
+// Categories outside a family keep their own peer group.
+const PEER_FAMILIES: { name: string; categories: Set<string> }[] = [
+  { name: 'Vaults & Allocators', categories: new Set(['Risk Curators', 'Onchain Capital Allocator', 'Yield Aggregator', 'Yield', 'Liquidity Manager']) },
+  { name: 'Lending & Credit', categories: new Set(['Lending', 'CDP', 'Leveraged Farming']) },
+  { name: 'Bridges', categories: new Set(['Bridge', 'Canonical Bridge', 'Cross Chain Bridge']) },
+];
+
+/** The peer group a category belongs to: its family name, or the category itself. */
+function peerGroupOf(category: string): string {
+  for (const f of PEER_FAMILIES) if (f.categories.has(category)) return f.name;
+  return category;
+}
 
 function prettifySlug(slug: string): string {
   return slug
@@ -329,18 +355,23 @@ function filterWatchlist(groups: Group[]): { kept: Group[]; exclusions: Exclusio
 // Implied value: what would this protocol be worth IF it launched a token?
 //
 // implied value = TVL x peer multiple x growth factor x age factor.
-//   peer multiple = the LISTED protocols in the same category's median
+//   peer multiple = the LISTED protocols in the same peer group's median
 //     (market cap / TVL), shrunk toward the global median with weight
-//     n/(n+3) on the category (n = listed peers in the category). A
-//     category with 1 peer still says something (25% weight); a category
-//     with 15 peers speaks almost entirely for itself. The old model
-//     threw thin categories away entirely (Risk Curators, Derivatives and
-//     Prediction Markets all fell back to the global median), which hid
-//     real signal: their listed peers trade at 2–3x, not at the global
-//     0.24x. Category medians are clamped into the global 10th–90th
-//     percentile band first, so one crazy outlier (a 400x peer) cannot
-//     explode the estimate. Categories with no listed peers at all use
-//     the global median. The TOTAL multiple is capped at 5x.
+//     n/(n+3) on the group (n = listed peers in the group). Peer groups are
+//     FAMILIES of categories (see PEER_FAMILIES): a vault curator and a vault
+//     allocator are the same business, so they share one peer group — scoring
+//     each category alone let a single thin peer decide the multiple (Risk
+//     Curators had one peer, an oracle at 2.97x, and got 0.92x, while the
+//     near-identical allocator vaults got 0.17x). A group with 1 peer still
+//     says something (25% weight); a group with 17 peers speaks almost
+//     entirely for itself. Group medians are clamped into the global
+//     1st–99th percentile band first, so one misrecorded peer cannot explode
+//     the estimate — but the band is wide on purpose: the old 10th–90th clamp
+//     crushed genuine high-multiple groups (the prediction-market peer trades
+//     at 400x; clamping it to the 90th percentile hid that prediction markets
+//     command far higher multiples than any other business). Groups with no
+//     listed peers at all use the global median. The TOTAL multiple is capped
+//     at 10x (see MULTIPLE_CAP).
 //   growth factor = 1 + 0.75 x clamp(7-day TVL change, -50%, +100%): a
 //     protocol growing fast is worth more than one shrinking, and one
 //     week is the only momentum the snapshot carries, so three quarters
@@ -355,10 +386,10 @@ function filterWatchlist(groups: Group[]): { kept: Group[]; exclusions: Exclusio
 // ---------------------------------------------------------------------------
 
 interface MultipleTable {
-  byCategory: Map<string, { multiple: number; n: number; names: string[]; capped: boolean; rawMedian: number }>;
+  byGroup: Map<string, { multiple: number; n: number; names: string[]; capped: boolean; rawMedian: number }>;
   global: number;
   globalP10: number;
-  globalP90: number;
+  globalP99: number;
 }
 
 function buildMultiples(groups: Group[]): MultipleTable {
@@ -368,23 +399,23 @@ function buildMultiples(groups: Group[]): MultipleTable {
   const allMultiples = listed.map((g) => g.mcap / g.tvl);
   const global = median(allMultiples);
   const globalP10 = percentile(allMultiples, 10);
-  const globalP90 = percentile(allMultiples, 90);
+  const globalP99 = percentile(allMultiples, 99);
 
-  // Shrinkage (see the model note above): every category with at least one
+  // Shrinkage (see the model note above): every peer group with at least one
   // listed peer gets a multiple, blended toward the global median with
-  // weight n/(n+3). Thin categories keep their signal instead of being
-  // discarded; thick categories stay close to their own median.
+  // weight n/(n+3). Thin groups keep their signal instead of being
+  // discarded; thick groups stay close to their own median.
   const SHRINK_K = 3;
-  const byCategory = new Map<string, { multiple: number; n: number; names: string[]; capped: boolean; rawMedian: number }>();
-  const cats = [...new Set(listed.map((g) => g.category))];
-  for (const cat of cats) {
-    const peers = listed.filter((g) => g.category === cat);
+  const byGroup = new Map<string, { multiple: number; n: number; names: string[]; capped: boolean; rawMedian: number }>();
+  const peerGroups = [...new Set(listed.map((g) => peerGroupOf(g.category)))];
+  for (const grp of peerGroups) {
+    const peers = listed.filter((g) => peerGroupOf(g.category) === grp);
     const m = median(peers.map((g) => g.mcap / g.tvl));
-    const clamped = Math.min(globalP90, Math.max(globalP10, m));
+    const clamped = Math.min(globalP99, Math.max(globalP10, m));
     const w = peers.length / (peers.length + SHRINK_K);
     const shrunk = w * clamped + (1 - w) * global;
     const multiple = Math.min(MULTIPLE_CAP, shrunk);
-    byCategory.set(cat, {
+    byGroup.set(grp, {
       multiple,
       n: peers.length,
       names: peers.sort((a, b) => b.mcap - a.mcap).slice(0, 5).map((g) => g.name),
@@ -392,7 +423,7 @@ function buildMultiples(groups: Group[]): MultipleTable {
       rawMedian: m,
     });
   }
-  return { byCategory, global, globalP10, globalP90 };
+  return { byGroup, global, globalP10, globalP99 };
 }
 
 // ---------------------------------------------------------------------------
@@ -736,7 +767,8 @@ async function main(): Promise<void> {
   const asOfMs = Date.parse(fetchedAt);
 
   const rowFor = (g: Group, backfilled = false): BoardRow => {
-    const cat = multiples.byCategory.get(g.category);
+    const grp = peerGroupOf(g.category);
+    const cat = multiples.byGroup.get(grp);
     // A backfilled row was excluded for a fundamental reason (it already
     // has a token, is a stablecoin/chain/derivative, or cannot launch one)
     // but the watchlist requires it to appear. It gets the lowest-decile
@@ -757,8 +789,8 @@ async function main(): Promise<void> {
     const multipleSource = backfilled
       ? `lowest-decile ${multiples.globalP10.toFixed(3)}× (watchlist backfill: excluded for a fundamental reason) × ${growth.label} × ${ageF.label} → effective ${multiple.toFixed(3)}×`
       : cat
-        ? `category ${cat.multiple.toFixed(3)}× (${g.category}, n=${cat.n}, median ${cat.rawMedian.toFixed(3)}× shrunk toward global ${multiples.global.toFixed(3)}×) × ${growth.label} × ${ageF.label} → effective ${multiple.toFixed(3)}×`
-        : `global median ${multiples.global.toFixed(3)}× (no listed peers in category) × ${growth.label} × ${ageF.label} → effective ${multiple.toFixed(3)}×`;
+        ? `peer group ${cat.multiple.toFixed(3)}× (${grp === g.category ? g.category : `${g.category} in ${grp}`}, n=${cat.n}, median ${cat.rawMedian.toFixed(3)}× shrunk toward global ${multiples.global.toFixed(3)}×) × ${growth.label} × ${ageF.label} → effective ${multiple.toFixed(3)}×`
+        : `global median ${multiples.global.toFixed(3)}× (no listed peers in peer group) × ${growth.label} × ${ageF.label} → effective ${multiple.toFixed(3)}×`;
     const farmPlan = farmPlanFor(g);
     const impliedValueUsd = Math.round(tvlUsd * multipleRounded);
     return {
@@ -828,7 +860,7 @@ async function main(): Promise<void> {
         covered: watchlist.filter((s) => rows.some((r) => r.slug === s)).length,
         backfilled,
       },
-      method: 'implied value = TVL x peer multiple x growth factor x age factor; peer multiple = same-category listed peers\' median (market cap / TVL), clamped to the global 10th–90th percentile band and shrunk toward the global median with weight n/(n+3) (n = listed peers in the category; no listed peers uses the global median), total multiple capped at 5x; growth factor = 1 + 0.75 x clamped 7-day TVL change (-50%..+100%); age factor = 1 + 0.5 x min(days listed with no token, 1460)/1460; watchlist backfill rows (excluded for a fundamental reason) use the lowest-decile multiple. All implied values are ESTIMATES.',
+      method: 'implied value = TVL x peer multiple x growth factor x age factor; peer multiple = same-peer-group listed peers\' median (market cap / TVL), clamped to the global 1st–99th percentile band and shrunk toward the global median with weight n/(n+3) (n = listed peers in the peer group; no listed peers uses the global median); peer groups are families of categories doing the same business (Vaults & Allocators: Risk Curators, Onchain Capital Allocator, Yield Aggregator, Yield, Liquidity Manager; Lending & Credit: Lending, CDP, Leveraged Farming; Bridges: Bridge, Canonical Bridge, Cross Chain Bridge); total multiple capped at 10x; growth factor = 1 + 0.75 x clamped 7-day TVL change (-50%..+100%); age factor = 1 + 0.5 x min(days listed with no token, 1460)/1460; watchlist backfill rows (excluded for a fundamental reason) use the lowest-decile multiple. All implied values are ESTIMATES.',
       rows: rows.length,
       disclaimer: 'TVL, category, chains and URLs come from DefiLlama. Implied values are estimates, not facts, and no token launch is guaranteed for any protocol listed.',
     },
