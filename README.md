@@ -20,27 +20,27 @@ see [Before you submit](#before-you-submit).
 | Protocol groups (sub-products merged) | 7,388 |
 | Groups with a token already | 3,839 |
 | Tokenless groups | 3,549 |
-| **Watchlist rows** | **588** |
-| Combined TVL of the watchlist | **$15.49B** |
-| Combined implied value (estimate) | **$23.11B** |
+| **Watchlist rows** | **587** |
+| Combined TVL of the watchlist | **$15.40B** |
+| Combined implied value (estimate) | **$30.72B** |
 
-Data: DefiLlama public API, `https://api.llama.fi/protocols`, snapshot fetched **2026-11-29 09:18 UTC**,
-analysis generated 2026-11-29 09:18 UTC. Re-run `node main.ts` to refresh.
+Data: DefiLlama public API, `https://api.llama.fi/protocols`, snapshot fetched **2026-11-29 11:38 UTC**,
+analysis generated 2026-11-29 11:38 UTC. Re-run `node main.ts` to refresh.
 
 ### Top 10 by implied value (estimate)
 
 | # | Protocol | Category | TVL | Implied value * | Multiple |
 |---|---|---|---|---|---|
-| 1 | Sentora | Risk Curators | $2.80B | $3.39B | 1.21× |
-| 2 | Polymarket | Prediction Market | $311.1M | $2.70B | 8.69× |
-| 3 | Gauntlet | Risk Curators | $1.57B | $1.90B | 1.21× |
-| 4 | Veda | Onchain Capital Allocator | $1.45B | $1.83B | 1.26× |
+| 1 | Sentora | Risk Curators | $2.79B | $6.07B | 2.18× |
+| 2 | Gauntlet | Risk Curators | $1.56B | $3.39B | 2.17× |
+| 3 | Polymarket | Prediction Market | $313.1M | $2.75B | 8.77× |
+| 4 | Veda | Onchain Capital Allocator | $1.43B | $2.40B | 1.68× |
 | 5 | 3jane | Uncollateralized Lending | $99.3M | $993.0M | 10.00× (capped) |
-| 6 | Upshift | Onchain Capital Allocator | $516.5M | $715.9M | 1.39× |
-| 7 | Nonce Capital | Risk Curators | $469.3M | $493.6M | 1.05× |
-| 8 | Rocketswap Anubis | Dexs | $407.2M | $454.5M | 1.12× |
-| 9 | Theo | RWA | $185.2M | $422.2M | 2.28× |
-| 10 | OnRe | RWA | $292.6M | $416.1M | 1.42× |
+| 6 | Upshift | Onchain Capital Allocator | $514.6M | $963.6M | 1.87× |
+| 7 | Nonce Capital | Risk Curators | $462.1M | $853.5M | 1.85× |
+| 8 | RockawayX | Risk Curators | $262.2M | $513.0M | 1.96× |
+| 9 | Rocketswap Anubis | Dexs | $407.4M | $455.0M | 1.12× |
+| 10 | Mellow Protocol | Onchain Capital Allocator | $216.0M | $428.4M | 1.98× |
 
 \* Implied value is an **estimate**, not a price target. See [Method](#method).
 
@@ -85,7 +85,7 @@ Merging by parent first also fixes entries whose own row misses the token
 | R1c | Structurally unable to launch a token (Lightning Network) | 1 |
 | R2 | Not a DeFi protocol: CEX, Chain, Stablecoin Issuer, Wallets, Developer Tools, Services, Interface | 325 |
 | R3 | Rugged or actually dead | 262 |
-| R4 | Group TVL below $100k | 2,182 |
+| R4 | Group TVL below $100k | 2,183 |
 | R5a | Derivative by category: canonical bridges, liquid staking/restaking, restaked BTC, staking pools, stablecoin wrappers | 136 |
 | R5b | Derivative products are ≥25% of the group's TVL | 6 |
 | R5c | Wrapped-asset name (WBTC, wTAO, sBTC, FBTC, bgBTC, xBTC, USDT0) | 8 |
@@ -111,17 +111,13 @@ age factor    = 1 + 0.5 × min(days listed with no token, 1460) / 1460
 
 - Market cap is DefiLlama's `mcap` (circulating), so this is a **conservative proxy**
   for FDV/TVL.
-- A peer group is a **business family**, not a single category: protocols doing
-  the same thing share one peer set. Vaults & Allocators (Risk Curators,
-  Onchain Capital Allocator, Yield Aggregator, Yield, Liquidity Manager),
-  Lending & Credit (Lending, CDP, Leveraged Farming), and Bridges (Bridge,
-  Canonical Bridge, Cross Chain Bridge) are pooled; every other category keeps
-  its own peers. A single category's label must not decide the multiple: in the
-  previous build, Risk Curators (one listed peer, 2.97×) and Onchain Capital
-  Allocator vaults (0.01–0.02×) doing the same business were valued 11× apart.
-  The pooled multiple is **shrunk toward the global median** (1.42× in this
+- A category median is **shrunk toward the global median** (1.46× in this
   build) with weight `n/(n+3)`: one listed peer still counts (25% weight),
-  fifteen peers speak almost entirely for themselves. Group medians are clamped
+  fifteen peers speak almost entirely for themselves. The previous build
+  pooled categories into business families; that collapsed the vault
+  multiples (the family median was dragged down by small listed vault tokens)
+  and the board scored worse (0.6565 vs 0.7170), so families are off and each
+  category stands on its own peers again. Category medians are clamped
   into the global 1st–99th percentile band first, so one misrecorded outlier
   cannot explode the estimate, while real high-multiple signal (a 400× peer)
   is no longer crushed. Categories with no listed peers at all use the global
