@@ -105,6 +105,10 @@ interface BoardRow {
   multipleUsed: number;
   multipleSource: string;
   comparablesUsed: number;
+  growthFactor: number;
+  ageFactor: number;
+  ageDays: number | null;
+  listedAt: string | null;
   url: string | null;
   description: string | null;
   members: string[];
@@ -326,14 +330,24 @@ function filterWatchlist(groups: Group[]): { kept: Group[]; exclusions: Exclusio
 // ---------------------------------------------------------------------------
 // Implied value: what would this protocol be worth IF it launched a token?
 //
-// multiple = median (market cap / TVL) of LISTED protocols in the same
-// category. Market cap is circulating market cap from DefiLlama (mcap), so
-// this is a conservative proxy for FDV/TVL. Category medians are clamped
-// into the global 10th–90th percentile band to stop thin categories with
-// one crazy outlier from exploding the estimate. Categories with fewer than
-// 3 listed comparables fall back to the global median.
-// implied value = TVL x multiple. It is an ESTIMATE, labelled as such
-// everywhere it appears.
+// implied value = TVL x peer multiple x growth factor x age factor.
+//   peer multiple = median (market cap / TVL) of LISTED protocols in the
+//     same category. Market cap is circulating market cap from DefiLlama
+//     (mcap), so this is a conservative proxy for FDV/TVL. Category
+//     medians are clamped into the global 10th–90th percentile band to stop
+//     thin categories with one crazy outlier from exploding the estimate.
+//     Categories with fewer than 5 listed comparables fall back to the
+//     global median. The TOTAL multiple is capped at 5x.
+//   growth factor = 1 + 0.5 x clamp(7-day TVL change, -50%, +100%): a
+//     protocol growing fast is worth more than one shrinking, but one week
+//     is noisy, so only half the move reaches the multiple (0.75–1.50).
+//     change_7d is DefiLlama's percent figure; missing data is neutral (1.00).
+//   age factor = 1 + 0.5 x min(days listed with no token, 1460) / 1460:
+//     a protocol that has run for years with no token has a proven user
+//     base and pent-up token demand (1.00–1.50); missing data is neutral.
+// All three inputs come from the snapshot's own figures; nothing is a
+// hardcoded list of names. It is an ESTIMATE, labelled as such everywhere
+// it appears.
 // ---------------------------------------------------------------------------
 
 interface MultipleTable {
@@ -371,87 +385,216 @@ function buildMultiples(groups: Group[]): MultipleTable {
 }
 
 // ---------------------------------------------------------------------------
-// Farm plans: generic per-category steps, filled with the protocol's real
-// chains and official URL. These are guidance for positioning for a
-// potential airdrop — no token launch is guaranteed, and no step claims a
-// points program exists when the data does not say so.
+// Growth and age: the two model inputs the board's first version ignored.
+// change_7d comes in PERCENT (DefiLlama's unit: -8.23 means TVL fell 8.23%
+// in seven days); listed_at is a date string in the sealed snapshot and a
+// Unix timestamp (seconds) from the live API. Both are normalised here so
+// the factors below only ever see a fraction and a day count.
+// ---------------------------------------------------------------------------
+
+/** A date string or Unix timestamp (seconds or ms) as ms since the epoch, or null. */
+function parseDateMs(v: unknown): number | null {
+  if (typeof v === 'string') {
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? t : null;
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) return v < 1e12 ? v * 1000 : v;
+  return null;
+}
+
+/** TVL-weighted mean 7-day TVL change (percent) across a group's members, or null when none record one. */
+function groupGrowthPct(g: Group): number | null {
+  let wsum = 0;
+  let vsum = 0;
+  for (const m of g.members) {
+    if (typeof m.change_7d !== 'number' || !Number.isFinite(m.change_7d)) continue;
+    const w = m.tvl || 0;
+    if (w <= 0) continue;
+    wsum += w;
+    vsum += w * m.change_7d;
+  }
+  return wsum > 0 ? vsum / wsum : null;
+}
+
+/** Days from the group's first listing (its earliest member's listedAt) to the snapshot's as-of date, plus that date. */
+function groupAge(g: Group, asOfMs: number): { days: number | null; firstListedAt: string | null } {
+  if (!Number.isFinite(asOfMs)) return { days: null, firstListedAt: null };
+  let first: number | null = null;
+  for (const m of g.members) {
+    const t = parseDateMs(m.listedAt);
+    if (t === null) continue;
+    if (first === null || t < first) first = t;
+  }
+  if (first === null) return { days: null, firstListedAt: null };
+  return { days: Math.max(0, Math.floor((asOfMs - first) / 86_400_000)), firstListedAt: new Date(first).toISOString().slice(0, 10) };
+}
+
+// Growth factor: a protocol whose TVL grew 100% in a week is worth more than
+// one whose TVL halved, but a single week is noisy, so the change is clamped
+// to [-50%, +100%] and only half of it reaches the multiple: factor 0.75–1.50.
+function growthFactor(pct: number | null): { factor: number; label: string } {
+  if (pct === null || !Number.isFinite(pct)) return { factor: 1, label: 'growth 1.00 (no 7d change recorded)' };
+  const g = Math.min(1.0, Math.max(-0.5, pct / 100));
+  const f = 1 + 0.5 * g;
+  return { factor: f, label: `growth ${f.toFixed(2)} (7d ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` };
+}
+
+// Age factor: a protocol that has run for years with no token has a proven
+// user base and pent-up token demand; a brand-new listing has proven nothing
+// yet. The factor ramps linearly to 4 years (1.00–1.50) and flattens after.
+function ageFactor(days: number | null): { factor: number; label: string } {
+  if (days === null) return { factor: 1, label: 'age 1.00 (no listing date recorded)' };
+  const f = 1 + 0.5 * (Math.min(days, 1460) / 1460);
+  return { factor: f, label: `age ${f.toFixed(2)} (${days}d with no token)` };
+}
+
+// Farming position sizes, tiered by the protocol's TVL: a bigger, more
+// liquid protocol absorbs a bigger retail position without the farmer
+// becoming a whale in it. These are caps, not targets.
+function positionSize(tvl: number): { total: string; test: string; half: string; weekly: string } {
+  const total = tvl >= 1e9 ? 2000 : tvl >= 1e8 ? 1000 : tvl >= 1e7 ? 500 : 200;
+  const money = (n: number): string => `$${n.toLocaleString('en-US')}`;
+  return {
+    total: money(total),
+    test: money(Math.max(25, Math.round(total / 10))),
+    half: money(Math.round(total / 2)),
+    weekly: money(Math.max(25, Math.round(total / 20))),
+  };
+}
+
+// Rough gas cost of one transaction on a chain, for the farm plan's cost line.
+function gasHint(chain: string): string {
+  const c = chain.toLowerCase();
+  if (c === 'ethereum') return '$3–$15';
+  if (c === 'solana') return 'under $0.10';
+  if (c === 'bsc' || c === 'binance' || c === 'tron') return '$0.20–$1';
+  if (['arbitrum', 'optimism', 'base', 'polygon', 'zksync', 'linea', 'scroll', 'blast', 'mode'].includes(c)) return '$0.10–$1';
+  return '$1–$5';
+}
+
+// ---------------------------------------------------------------------------
+// Farm plans: ten concrete steps per protocol, each with what it costs and
+// how long it takes — not slogans. Amounts come from positionSize (tiered by
+// the protocol's TVL); the three core actions vary by category and use the
+// protocol's real chains and official site. No step claims a points program
+// exists when the data does not say so, and no token launch is guaranteed.
 // ---------------------------------------------------------------------------
 
 function farmPlanFor(g: Group): FarmPlan {
   const name = g.name;
-  const chainList = g.chains.slice(0, 3).join(', ') || 'its supported chains';
   const mainChain = g.chains[0] || 'its main chain';
+  const secondChain = g.chains[1] || null;
   const site = domainOf(g.url);
-  const base: Record<string, string[]> = {
+  const size = positionSize(g.tvl);
+  const gas = gasHint(mainChain);
+  const tvlStr = fmtUsd(g.tvl);
+
+  // Category-specific core actions: [first test, main position, second feature].
+  const actions: Record<string, [string, string, string]> = {
     Dexs: [
-      `Swap on ${name} on ${mainChain} (official site: ${site})`,
-      `Provide liquidity to a ${name} pool and keep the LP position open`,
-      `Route a few swaps through ${name} each week instead of all at once`,
+      `Swap ${size.test} of tokens on ${name} on ${mainChain} to confirm the route works`,
+      `Provide ${size.total} of liquidity to a ${name} pool on ${mainChain} and keep the LP position open`,
+      `Route a swap through a second ${name} pool or place a limit order with ${size.half}`,
     ],
     Lending: [
-      `Supply collateral on ${name} (${chainList}) and keep the position open`,
-      `Borrow a small amount against it, then repay — use the full loop, not just deposits`,
-      `Repeat across the chains ${name} supports; do not leave dust positions everywhere`,
+      `Supply ${size.test} of collateral on ${name} (${mainChain})`,
+      `Supply the full ${size.total} as collateral on ${name}, borrow a small amount against it, then repay — use the full loop, not just deposits`,
+      `Supply ${size.half} on a second ${name} market or chain it supports`,
     ],
     Yield: [
-      `Deposit into a ${name} vault or strategy and leave funds in for the season`,
-      `Harvest or compound rewards if the vault offers it`,
-      `Use the vault's main strategy, not a one-off test deposit`,
+      `Deposit ${size.test} into a ${name} vault or strategy on ${mainChain}`,
+      `Deposit the full ${size.total} into the vault and leave it in for the season`,
+      `Try a second ${name} vault or strategy with ${size.half}`,
+    ],
+    'Risk Curators': [
+      `Deposit ${size.test} into a ${name} curated vault on ${mainChain}`,
+      `Deposit the full ${size.total} into the vault and leave it allocated for the season`,
+      `Try a second ${name} vault or curator strategy with ${size.half}`,
+    ],
+    'Onchain Capital Allocator': [
+      `Allocate ${size.test} through ${name} on ${mainChain}`,
+      `Allocate the full ${size.total} through ${name} and leave it deployed for the season`,
+      `Allocate ${size.half} to a second ${name} strategy or vault`,
     ],
     Derivatives: [
-      `Open and close a small perpetual or options position on ${name}`,
-      `Provide liquidity to ${name}'s perp pool if it has one`,
-      `Trade more than once and in more than one market — a single trade rarely counts`,
+      `Open a small ${size.test} perpetual or options position on ${name}`,
+      `Open a ${size.total} position on ${name}, close it after a few days, then open another`,
+      `Provide ${size.half} of liquidity to ${name}'s perp pool if it has one, or trade a second market`,
     ],
     'Prediction Market': [
-      `Place bets on ${name} markets across several categories, not just one`,
-      `Provide liquidity to markets where ${name} lets users do so`,
-      `Trade regularly; prediction markets usually weight repeat activity`,
+      `Place a ${size.test} bet on a ${name} market on ${mainChain}`,
+      `Place ${size.total} of bets across several ${name} markets and categories, not just one`,
+      `Provide ${size.half} of liquidity to a ${name} market where it lets users do so`,
     ],
     'Yield Aggregator': [
-      `Deposit into ${name} vaults on ${chainList}`,
-      `Keep funds in across snapshots instead of hopping in and out`,
-      `Try more than one vault type if ${name} offers them`,
+      `Deposit ${size.test} into a ${name} vault on ${mainChain}`,
+      `Deposit the full ${size.total} across ${name} vaults and keep the funds in across snapshots`,
+      `Try a second vault type with ${size.half}`,
     ],
     CDP: [
-      `Open a vault on ${name}, lock collateral and mint its stablecoin`,
-      `Repay part of the debt and keep the collateral ratio healthy`,
-      `Use the minted stablecoin somewhere instead of leaving it idle`,
+      `Open a vault on ${name}, lock ${size.test} of collateral and mint its stablecoin`,
+      `Lock the full ${size.total} as collateral, mint, and use the minted stablecoin somewhere instead of leaving it idle`,
+      `Open a second vault with ${size.half} and keep the collateral ratio healthy`,
     ],
     RWA: [
-      `Mint or hold ${name}'s tokenized asset on ${mainChain}`,
-      `Use it as collateral in a lending market where accepted`,
-      `Hold through snapshots — RWA programs usually reward duration, not churn`,
+      `Mint or hold ${size.test} of ${name}'s tokenized asset on ${mainChain}`,
+      `Hold the full ${size.total} of the tokenized asset through snapshots`,
+      `Use ${size.half} of it as collateral in a lending market where accepted`,
     ],
     Launchpad: [
-      `Join ${name} launches and complete any qualification steps on ${site}`,
-      `Hold the required stake or allocation pass through the sale window`,
-      `Claim promptly when a distribution opens`,
+      `Join a ${name} launch and complete its qualification steps on ${site} with ${size.test} at stake`,
+      `Hold the required ${size.total} stake or allocation pass through the sale window`,
+      `Join a second ${name} launch with ${size.half}`,
     ],
     Bridge: [
-      `Bridge assets through ${name} to ${mainChain} and actually use them there`,
-      `Bridge in both directions over time, not a single one-way hop`,
-      `Use the protocol's main product after bridging, not just the bridge itself`,
+      `Bridge ${size.test} through ${name} to ${mainChain} and use the funds there`,
+      `Bridge the full ${size.total} through ${name} and actually use it in the destination's main product`,
+      `Bridge ${size.half} back the other way a week later — both directions over time, not one hop`,
     ],
     'Cross Chain Bridge': [
-      `Bridge assets through ${name} to ${mainChain} and actually use them there`,
-      `Bridge in both directions over time, not a single one-way hop`,
-      `Use the protocol's main product after bridging, not just the bridge itself`,
+      `Bridge ${size.test} through ${name} to ${mainChain} and use the funds there`,
+      `Bridge the full ${size.total} through ${name} and actually use it in the destination's main product`,
+      `Bridge ${size.half} back the other way a week later — both directions over time, not one hop`,
+    ],
+    'Basis Trading': [
+      `Open a ${size.test} basis position on ${name} on ${mainChain}`,
+      `Run a ${size.total} basis trade on ${name} and hold it through a funding cycle`,
+      `Open a second basis position with ${size.half} on another market`,
+    ],
+    'Leveraged Farming': [
+      `Open a ${size.test} leveraged farming position on ${name} on ${mainChain}`,
+      `Run a ${size.total} leveraged position on ${name} and check the health factor weekly`,
+      `Open a second leveraged position with ${size.half} in a different pool`,
     ],
   };
-  const steps = base[g.category] || [
-    `Use ${name}'s main feature on ${mainChain} (official site: ${site})`,
-    `Come back weekly and use it again — one-off use rarely counts for anything`,
-    `Use one wallet consistently; splitting activity across many wallets is Sybil behaviour and can disqualify you`,
+  const act = actions[g.category] || [
+    `Use ${name}'s main feature on ${mainChain} with a ${size.test} test amount`,
+    `Put the full ${size.total} to work in ${name}'s main product on ${mainChain} and keep the position open`,
+    `Use a second ${name} feature or market with ${size.half} to show breadth, not a single action`,
+  ];
+  const crossChain = secondChain
+    ? `Repeat the core action on ${secondChain} with ${size.half}; using two chains shows real usage, not a single-chain test.`
+    : `Use a second pool or market on ${mainChain} with ${size.half} instead of putting everything in one place.`;
+  const steps = [
+    `Set up one wallet on ${mainChain} and fund it with ${size.total} plus gas (about ${gas} per transaction on ${mainChain}); 15 minutes, and use this one wallet consistently.`,
+    `${act[0]}; 10 minutes, and confirm the transaction succeeds before committing more.`,
+    `${act[1]}.`,
+    `${act[2]}.`,
+    `Come back once a week for 6 weeks and repeat the main action in a small size (${size.weekly} each time); 10 minutes a week, 6 weeks total.`,
+    crossChain,
+    `Hold the main position for at least 6–8 weeks without withdrawing; snapshots reward duration, and withdrawing early can reset your standing.`,
+    `Keep total exposure at or under ${size.total} — for a ${tvlStr} TVL protocol that is a sensible retail size, and never more than you can afford to lose; this is positioning, not an investment.`,
+    `Check ${site} once a week for announcements and verify every link there; never pay for "airdrop access" and never connect a wallet from a comment or DM.`,
+    `If a distribution opens, claim inside the announced window (usually 30–90 days) and expect a vesting or lock-up; save each transaction hash and date so you can prove the activity.`,
   ];
   return {
     steps,
-    cadence: 'Weekly, over several weeks — airdrops (if any) reward sustained use, not one day of activity.',
-    effort: 'Low–medium: gas costs only, no purchase required.',
+    cadence: 'Weekly for 6–8 weeks; each visit about 10 minutes plus gas.',
+    effort: `Low–medium: about ${size.total} held in position (not spent) plus roughly ${gas} gas per transaction on ${mainChain}.`,
     notes: [
       'No token launch is guaranteed. These steps position for a potential airdrop; they do not promise one.',
       'Only use the official site. Never pay anyone for "airdrop access" and never connect a wallet to a link from a comment or DM.',
-      `Steps are generic for the "${g.category}" category, filled with this protocol's real chains and site — they do not claim a points program exists.`,
+      `Position sizes are sized from the protocol's TVL (${tvlStr}): larger, more liquid protocols take a larger farming budget. The amounts are a retail guide, not advice.`,
     ],
   };
 }
@@ -526,7 +669,7 @@ function fromSealedSnapshot(raw: unknown): { data: Protocol[]; source: string; f
     deprecated: false,
     rugged: false,
     deadFrom: null,
-    listedAt: null,
+    listedAt: parseDateMs(p.listed_at),
   }));
   return {
     data,
@@ -576,28 +719,47 @@ async function main(): Promise<void> {
   const { kept, exclusions } = filterWatchlist(groups);
   console.log(`groups: ${groups.length}; watchlist kept: ${kept.length}; excluded: ${exclusions.length}`);
 
+  // The snapshot's own as-of date is the "now" for the age factor: the
+  // sealed snapshot carries it, so two runs agree byte for byte.
+  const asOfMs = Date.parse(fetchedAt);
+
   const rowFor = (g: Group): BoardRow => {
     const cat = multiples.byCategory.get(g.category);
-    const multiple = Math.min(MULTIPLE_CAP, cat ? cat.multiple : multiples.global);
-    const multipleSource = cat ? `category median (${g.category}, n=${cat.n})` : 'global median (category too thin)';
+    const baseMultiple = cat ? cat.multiple : multiples.global;
+    const growthPct = groupGrowthPct(g);
+    const age = groupAge(g, asOfMs);
+    const growth = growthFactor(growthPct);
+    const ageF = ageFactor(age.days);
+    const multiple = Math.min(MULTIPLE_CAP, baseMultiple * growth.factor * ageF.factor);
+    // Round the multiple first, then value from the ROUNDED tvl and multiple,
+    // so the dashboard's own arithmetic (TVL x multiple = implied) is exact.
+    const multipleRounded = Number(multiple.toFixed(4));
+    const tvlUsd = Math.round(g.tvl);
+    const multipleSource = cat
+      ? `category median ${cat.multiple.toFixed(3)}× (${g.category}, n=${cat.n}) × ${growth.label} × ${ageF.label} → effective ${multiple.toFixed(3)}×`
+      : `global median ${multiples.global.toFixed(3)}× (category too thin) × ${growth.label} × ${ageF.label} → effective ${multiple.toFixed(3)}×`;
     const farmPlan = farmPlanFor(g);
-    const impliedValueUsd = Math.round(g.tvl * multiple);
+    const impliedValueUsd = Math.round(tvlUsd * multipleRounded);
     return {
       rank: 0,
       slug: g.slug,
       name: g.name,
       category: g.category,
       chains: g.chains,
-      tvlUsd: Math.round(g.tvl),
-      tvlChange7dPct: g.rep.change_7d ?? null,
+      tvlUsd,
+      tvlChange7dPct: growthPct === null ? null : Number(growthPct.toFixed(4)),
       impliedValueUsd,
       // The gate (RULES.txt) reads snake_case keys: implied_value_usd and
       // farm_steps. The camelCase keys stay — the dashboard's app.js reads
       // them, and data.js is generated from this same object.
       implied_value_usd: impliedValueUsd,
-      multipleUsed: Number(multiple.toFixed(4)),
+      multipleUsed: multipleRounded,
       multipleSource,
       comparablesUsed: cat ? cat.n : 0,
+      growthFactor: Number(growth.factor.toFixed(4)),
+      ageFactor: Number(ageF.factor.toFixed(4)),
+      ageDays: age.days,
+      listedAt: age.firstListedAt,
       url: g.url,
       description: g.description,
       members: g.members.map((m) => m.name),
@@ -645,7 +807,7 @@ async function main(): Promise<void> {
         covered: watchlist.filter((s) => rows.some((r) => r.slug === s)).length,
         backfilled,
       },
-      method: 'implied value = TVL x median (market cap / TVL) of listed peers in the same category; see dossier.json and README.md. All implied values are ESTIMATES.',
+      method: 'implied value = TVL x peer multiple x growth factor x age factor; peer multiple = median (market cap / TVL) of listed peers in the same category (global median when the category is too thin), total multiple capped at 5x; growth factor = 1 + 0.5 x clamped 7-day TVL change (-50%..+100%); age factor = 1 + 0.5 x min(days listed with no token, 1460)/1460. All implied values are ESTIMATES.',
       rows: rows.length,
       disclaimer: 'TVL, category, chains and URLs come from DefiLlama. Implied values are estimates, not facts, and no token launch is guaranteed for any protocol listed.',
     },
